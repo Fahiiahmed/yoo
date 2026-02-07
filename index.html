@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Happy Rose Day 🌹</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: radial-gradient(circle at center, #2a0a12 0%, #0d0205 80%);
+        }
+        
+        #canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        #video {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 200px;
+            height: 150px;
+            border: 2px solid rgba(255, 100, 130, 0.6);
+            border-radius: 12px;
+            display: none;
+            transform: scaleX(-1);
+            z-index: 10;
+        }
+        
+        #controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            background: rgba(26, 10, 14, 0.85);
+            padding: 20px;
+            border-radius: 12px;
+            font-size: 14px;
+            max-width: 300px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 100, 130, 0.3);
+            z-index: 10;
+        }
+        
+        #controls h3 {
+            margin: 0 0 15px 0;
+            color: #ff6b8a;
+            font-size: 18px;
+        }
+        
+        #controls p {
+            margin: 8px 0;
+            line-height: 1.5;
+        }
+        
+        #controls .status {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #666;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+        
+        #controls .status.active {
+            background: #4ade80;
+            box-shadow: 0 0 10px #4ade80;
+        }
+        
+        #startBtn {
+            margin-top: 15px;
+            padding: 10px 20px;
+            background: linear-gradient(135deg, #ff6b8a 0%, #ff3366 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.3s;
+            width: 100%;
+        }
+        
+        #startBtn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(255, 107, 138, 0.4);
+        }
+        
+        #startBtn:disabled {
+            background: #666;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        .gesture-hint {
+            font-size: 12px;
+            color: #ff9eb5;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(255, 107, 138, 0.2);
+        }
+
+        .overlay {
+            position: absolute;
+            bottom: 40px;
+            width: 100%;
+            text-align: center;
+            color: #ff9eb5;
+            font-size: 14px;
+            letter-spacing: 2px;
+            opacity: 0.8;
+            z-index: 1;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <video id="video" autoplay playsinline></video>
+    
+    <div id="controls">
+        <h3>💕 Gesture Controls</h3>
+        <p><span class="status" id="cameraStatus"></span> Camera: <span id="cameraText">Off</span></p>
+        <p><strong>✋ Move hand:</strong> Rotate view</p>
+        <p><strong>🤏 Pinch zoom:</strong> Close/open fingers</p>
+        <p><strong>👋 Wave:</strong> Reset view</p>
+        <button id="startBtn">Start Camera</button>
+        <div class="gesture-hint">
+            Position your hand in front of the camera and move it around to explore the 3D rose message!
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js"></script>
+
+    <script>
+        // Three.js Scene Setup
+        const canvas = document.getElementById('canvas');
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.2;
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+        
+        const pointLight = new THREE.PointLight(0xff3366, 2, 50);
+        pointLight.position.set(0, 5, 5);
+        scene.add(pointLight);
+
+        const hemiLight = new THREE.HemisphereLight(0xffc1d6, 0x220011, 1);
+        scene.add(hemiLight);
+
+        const keyLight = new THREE.DirectionalLight(0xffffff, 2);
+        keyLight.position.set(5, 10, 5);
+        scene.add(keyLight);
+
+        const rimLight = new THREE.DirectionalLight(0xff1744, 1.5);
+        rimLight.position.set(-5, 5, -5);
+        scene.add(rimLight);
+
+        scene.fog = new THREE.Fog(0x0d0205, 15, 40);
+
+        // Camera state
+        let cameraDistance = 8;
+        let cameraAngleX = 0;
+        let cameraAngleY = 0;
+        const targetCameraDistance = { value: 8 };
+        const targetCameraAngle = { x: 0, y: 0 };
+
+        // Create beautiful realistic 3D rose
+        function createBeautifulRose() {
+            const roseGroup = new THREE.Group();
+
+            // Petal geometry with natural curves
+            function createPetalGeometry() {
+                const geometry = new THREE.PlaneGeometry(1, 1.6, 30, 30);
+                const pos = geometry.attributes.position;
+
+                for (let i = 0; i < pos.count; i++) {
+                    let x = pos.getX(i);
+                    let y = pos.getY(i);
+
+                    // Natural vertical curl
+                    const curl = Math.sin(y * Math.PI) * 0.4;
+                    pos.setZ(i, curl);
+
+                    // Slight twist
+                    pos.setX(i, x + y * 0.25);
+
+                    // Edge thinning
+                    if (Math.abs(x) > 0.45) {
+                        pos.setZ(i, curl * 0.6);
+                    }
+                }
+
+                geometry.computeVertexNormals();
+                return geometry;
+            }
+
+            const petalGeometry = createPetalGeometry();
+
+            // Realistic petal material
+            const petalMaterial = new THREE.MeshPhysicalMaterial({
+                color: 0xff1744,
+                roughness: 0.5,
+                metalness: 0.05,
+                transmission: 0.25,
+                thickness: 0.5,
+                clearcoat: 0.4,
+                clearcoatRoughness: 0.6,
+                side: THREE.DoubleSide
+            });
+
+            // Spiral bloom structure - tight, realistic rose
+            const layers = 8;
+            const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+            for (let i = 0; i < layers * 6; i++) {
+                const angle = i * goldenAngle;
+                const radius = 0.08 + 0.03 * i;
+                const height = 0.04 * i;
+
+                const petal = new THREE.Mesh(petalGeometry, petalMaterial);
+
+                petal.position.set(
+                    Math.cos(angle) * radius,
+                    height,
+                    Math.sin(angle) * radius
+                );
+
+                // Face outward and upward for closed bloom
+                petal.lookAt(0, height + 0.5, 0);
+
+                // Organic randomness but tighter
+                petal.rotation.z += (Math.random() - 0.5) * 0.3;
+                petal.rotation.x += (Math.random() - 0.5) * 0.2;
+                petal.scale.multiplyScalar(0.6 + Math.random() * 0.2);
+
+                roseGroup.add(petal);
+            }
+
+            // Center bud - smaller and tighter
+            const centerGeometry = new THREE.SphereGeometry(0.3, 32, 32);
+            const centerMaterial = new THREE.MeshStandardMaterial({
+                color: 0x8b0000,
+                roughness: 0.6
+            });
+
+            const center = new THREE.Mesh(centerGeometry, centerMaterial);
+            center.position.y = 0.5;
+            roseGroup.add(center);
+
+            // Stem - longer and more elegant
+            const stemGeometry = new THREE.CylinderGeometry(0.06, 0.08, 5, 16);
+            const stemMaterial = new THREE.MeshStandardMaterial({
+                color: 0x2d5016,
+                roughness: 0.9
+            });
+
+            const stem = new THREE.Mesh(stemGeometry, stemMaterial);
+            stem.position.y = -2;
+            roseGroup.add(stem);
+
+            // Leaves
+            const leafMaterial = new THREE.MeshStandardMaterial({
+                color: 0x1f7a1f,
+                roughness: 0.8,
+                side: THREE.DoubleSide
+            });
+
+            for (let i = 0; i < 2; i++) {
+                const leafGeometry = new THREE.PlaneGeometry(1.2, 0.8, 20, 20);
+                const leafPos = leafGeometry.attributes.position;
+                
+                for (let j = 0; j < leafPos.count; j++) {
+                    const y = leafPos.getY(j);
+                    leafPos.setZ(j, Math.sin(y * Math.PI) * 0.15);
+                }
+                
+                leafGeometry.computeVertexNormals();
+                
+                const leaf = new THREE.Mesh(leafGeometry, leafMaterial);
+
+                leaf.position.set(
+                    (i === 0 ? 1 : -1) * 0.6,
+                    -1.5,
+                    0
+                );
+
+                leaf.rotation.y = (i === 0 ? 1 : -1) * Math.PI / 4;
+                leaf.rotation.z = Math.PI / 8;
+
+                roseGroup.add(leaf);
+            }
+
+            return roseGroup;
+        }
+
+        const rose = createBeautifulRose();
+        scene.add(rose);
+
+        // Create text sprite
+        function createTextSprite() {
+            const canvas2d = document.createElement('canvas');
+            const ctx = canvas2d.getContext('2d');
+            canvas2d.width = 1024;
+            canvas2d.height = 256;
+
+            ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+            ctx.fillRect(0, 0, canvas2d.width, canvas2d.height);
+            
+            ctx.font = 'bold 48px Arial';
+            ctx.fillStyle = '#ff6b8a';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('Happy Rose Day Bitopama', canvas2d.width / 2, canvas2d.height / 2 - 30);
+            ctx.fillText('Love u ❤️', canvas2d.width / 2, canvas2d.height / 2 + 30);
+
+            const texture = new THREE.CanvasTexture(canvas2d);
+            const spriteMaterial = new THREE.SpriteMaterial({ 
+                map: texture,
+                transparent: true,
+                depthTest: false
+            });
+            const sprite = new THREE.Sprite(spriteMaterial);
+            sprite.scale.set(12, 3, 1);
+            sprite.position.y = 7;
+            return sprite;
+        }
+
+        const textSprite = createTextSprite();
+        scene.add(textSprite);
+
+        camera.position.z = 8;
+
+        // MediaPipe Hands setup
+        let handsInstance = null;
+        let isHandDetected = false;
+        let lastHandX = 0.5;
+        let lastHandY = 0.5;
+        let lastPinchDistance = 0;
+
+        function calculateDistance(point1, point2) {
+            const dx = point1.x - point2.x;
+            const dy = point1.y - point2.y;
+            return Math.sqrt(dx * dx + dy * dy);
+        }
+
+        function onHandResults(results) {
+            isHandDetected = results.multiHandLandmarks && results.multiHandLandmarks.length > 0;
+
+            if (isHandDetected) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                document.getElementById('cameraText').textContent = 'Hand Detected! ✋';
+                
+                const wrist = landmarks[0];
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                const handX = wrist.x;
+                const handY = wrist.y;
+                
+                targetCameraAngle.x = (handX - 0.5) * Math.PI * 2;
+                targetCameraAngle.y = (handY - 0.5) * Math.PI;
+
+                const pinchDistance = calculateDistance(indexTip, thumbTip);
+                
+                if (lastPinchDistance > 0) {
+                    const pinchDelta = pinchDistance - lastPinchDistance;
+                    targetCameraDistance.value -= pinchDelta * 20;
+                    targetCameraDistance.value = Math.max(3, Math.min(15, targetCameraDistance.value));
+                }
+                
+                lastPinchDistance = pinchDistance;
+
+                const horizontalSpeed = Math.abs(handX - lastHandX);
+                if (horizontalSpeed > 0.15) {
+                    targetCameraAngle.x = 0;
+                    targetCameraAngle.y = 0;
+                    targetCameraDistance.value = 8;
+                }
+
+                lastHandX = handX;
+                lastHandY = handY;
+            } else {
+                lastPinchDistance = 0;
+                document.getElementById('cameraText').textContent = 'Active - Show your hand!';
+            }
+        }
+
+        async function startCamera() {
+            const video = document.getElementById('video');
+            const startBtn = document.getElementById('startBtn');
+            const cameraStatus = document.getElementById('cameraStatus');
+            const cameraText = document.getElementById('cameraText');
+
+            try {
+                startBtn.disabled = true;
+                startBtn.textContent = 'Starting...';
+
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: 'user', width: 640, height: 480 } 
+                });
+                
+                video.srcObject = stream;
+                video.style.display = 'block';
+
+                await new Promise((resolve) => {
+                    video.onloadedmetadata = () => {
+                        video.play();
+                        resolve();
+                    };
+                });
+
+                handsInstance = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${file}`
+                });
+
+                handsInstance.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+
+                handsInstance.onResults(onHandResults);
+
+                async function processFrame() {
+                    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                        await handsInstance.send({ image: video });
+                    }
+                    requestAnimationFrame(processFrame);
+                }
+
+                processFrame();
+
+                startBtn.textContent = 'Camera Active ✓';
+                cameraStatus.classList.add('active');
+                cameraText.textContent = 'Active - Show your hand!';
+
+            } catch (error) {
+                console.error('Camera error:', error);
+                startBtn.textContent = 'Try Again';
+                startBtn.disabled = false;
+                alert('Unable to access camera. Please grant permission and try again.\n\nError: ' + error.message);
+            }
+        }
+
+        document.getElementById('startBtn').addEventListener('click', startCamera);
+
+        // Animation loop
+        let time = 0;
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.01;
+
+            rose.rotation.y += 0.005;
+            const breathScale = 1 + Math.sin(time * 2) * 0.03;
+            rose.scale.setScalar(breathScale);
+            
+            textSprite.position.y = 5 + Math.sin(time * 2) * 0.1;
+            textSprite.material.opacity = 0.9 + Math.sin(time * 3) * 0.1;
+
+            cameraDistance += (targetCameraDistance.value - cameraDistance) * 0.1;
+            cameraAngleX += (targetCameraAngle.x - cameraAngleX) * 0.1;
+            cameraAngleY += (targetCameraAngle.y - cameraAngleY) * 0.1;
+
+            camera.position.x = Math.sin(cameraAngleX) * Math.cos(cameraAngleY) * cameraDistance;
+            camera.position.y = Math.sin(cameraAngleY) * cameraDistance;
+            camera.position.z = Math.cos(cameraAngleX) * Math.cos(cameraAngleY) * cameraDistance;
+            camera.lookAt(0, 0, 0);
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
